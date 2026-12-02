@@ -54,8 +54,6 @@ Also with the bot plugins:
   bots, other devices). Opening it draws a "New" line above the first turn
   that arrived since you last had that chat on screen in a focused window.
   Kept per chat in the app's local storage; nothing is sent anywhere.
-- **Computer** in the bot panel: the state of the bot's Screen (Hermes' desktop
-  for a bot, on Linux hosts) and a door to it. On other hosts it says so.
 - Sections ("New section" in the roster's menu) are Hermes' own and work
   unchanged.
 

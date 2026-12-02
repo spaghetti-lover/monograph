@@ -2,8 +2,7 @@
  * bot-panel — right-sidebar inspector for the focused bot. Clicking the bot
  * chat pill (bloub-bots fires `bb:toggle-bot-panel`) reveals/hides it.
  * Shows and edits: model + provider, reasoning effort, fast mode, description,
- * soul (SOUL.md), cron jobs (pause/resume/remove/add), the bot's computer
- * (its Screen: state, and a door to it), skills, toolsets, MCP.
+ * soul (SOUL.md), cron jobs (pause/resume/remove/add), skills, toolsets, MCP.
  */
 import {
   Button, host, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -232,76 +231,6 @@ function CronSection({ profile }) {
   })
 }
 
-// ---------- computer ----------
-// The bot's Screen is Hermes' own feature (a desktop on the bot's machine that
-// the bot drives and you can watch or take over). Hermes offers it from the
-// row's menu and above the routines; this is the same door, with the state
-// read from the gateway, where the rest of the bot is.
-function screenState(q) {
-  const s = q.data
-  if (q.isLoading) return { label: 'Checking…' }
-  if (q.error || !s) return { label: 'Not available', hint: /method|not found|unknown/i.test(errMsg(q.error)) ? 'This Hermes has no Screen.' : errMsg(q.error), dead: true }
-  if (!s.supported) return { label: 'Not supported here', hint: s.blocker || 'A Screen needs a bot that runs on Linux.', dead: true }
-  if (!s.installed) return { label: 'Not installed', hint: s.missing?.length ? `Missing: ${s.missing.join(', ')}. Open it to install.` : 'Open it to install.' }
-  if (!s.running) return { label: 'Off', hint: 'Open it to start.' }
-  return s.lease?.holder === 'human'
-    ? { label: 'On · a person is in control', hint: s.geometry, live: true }
-    : { label: 'On · the bot is in control', hint: s.geometry, live: true }
-}
-// Hermes exports no "open this bot's Screen" to plugins; its row menu has the
-// item. It is found by place, not by its words (they are translated): the one
-// item right above the menu's only checkbox ("open the Screen when the bot
-// uses it"). The menu is kept invisible for the moment it is open.
-async function openScreen(profile) {
-  const row = [...document.querySelectorAll('[data-roster-key]')].find(r => r.getAttribute('data-roster-key').split('::').pop() === profile && !r.closest('[inert], [aria-hidden="true"]:not([data-aria-hidden])'))
-  const wait = ms => new Promise(done => setTimeout(done, ms))
-  const root = document.documentElement
-  try {
-    if (!row) throw new Error('no row')
-    root.setAttribute('data-bp-quiet-menu', '')
-    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }))
-    let item = null
-    for (let i = 0; i < 20 && !item; i++) {
-      await wait(25)
-      const check = document.querySelector('[role="menu"] [role="menuitemcheckbox"]')
-      const before = check?.previousElementSibling
-      if (before?.getAttribute('role') === 'menuitem') item = before
-    }
-    if (!item) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      throw new Error('no item')
-    }
-    item.click()
-  } catch {
-    say('Could not open the Screen from here. Right-click the bot in the roster and choose Open Screen.', 'info')
-  } finally {
-    setTimeout(() => root.removeAttribute('data-bp-quiet-menu'), 200)
-  }
-}
-function ComputerSection({ profile }) {
-  const q = useQuery({
-    queryKey: ['bp-screen', profile],
-    queryFn: () => host.requestProfile(profile, 'display.status', { profile }),
-    staleTime: 5000, refetchInterval: 15000, retry: false
-  })
-  const st = screenState(q)
-  return jsx(Section, {
-    title: 'Computer',
-    children: jsxs('button', {
-      type: 'button', className: 'bp-computer', disabled: !!st.dead, 'data-live': st.live ? '' : undefined,
-      title: st.dead ? st.hint : 'Open the bot\u2019s Screen',
-      onClick: () => { void openScreen(profile).then(() => setTimeout(() => q.refetch(), 1500)) },
-      children: [
-        jsxs('span', { className: 'bp-row-l', children: [
-          jsx('span', { className: 'bp-row-t', children: 'Bot\u2019s computer' }),
-          jsx('span', { className: 'bp-row-d', children: [st.label, st.hint].filter(Boolean).join(' · ') })
-        ] }),
-        jsx('span', { className: 'bp-computer-dot', 'aria-hidden': 'true' })
-      ]
-    })
-  })
-}
-
 // ---------- skills / toolsets / mcp ----------
 function ToggleList({ title, items, onToggle, empty, sub }) {
   const [open, setOpen] = useState(false)
@@ -373,7 +302,6 @@ function BotPanel() {
           jsx(ModelSection, { profile, desc: desc.data, refetch }),
           jsx(BehaviourSection, { profile }),
           jsx(CronSection, { profile }),
-          jsx(ComputerSection, { profile }),
           jsx(SoulSection, { profile, desc: desc.data, refetch }),
           jsx(CapabilitySections, { profile, desc: desc.data, refetch })
         ] })
@@ -407,13 +335,6 @@ const CSS = `
 .bp-muted{font-size:12px;color:var(--ui-text-tertiary,var(--muted-foreground));padding:2px 0}
 .bp-warn{font-size:12px;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--ui-stroke-secondary,var(--border));border-radius:8px}
 .bp-form{display:flex;flex-direction:column;gap:6px;padding-bottom:6px}
-.bp-computer{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:10px;background:color-mix(in srgb,var(--ui-text-primary,#fff) 5%,transparent);color:inherit;font:inherit;text-align:left;cursor:pointer}
-.bp-computer:hover:not(:disabled){background:color-mix(in srgb,var(--ui-text-primary,#fff) 9%,transparent)}
-.bp-computer:disabled{cursor:default;opacity:.6}
-.bp-computer .bp-row-t,.bp-computer .bp-row-d{display:block}
-.bp-computer-dot{flex-shrink:0;width:7px;height:7px;border-radius:50%;border:1px solid var(--ui-text-quaternary,var(--muted-foreground))}
-.bp-computer[data-live] .bp-computer-dot{border-color:transparent;background:var(--ui-success,#3fb950)}
-:root[data-bp-quiet-menu] [data-radix-popper-content-wrapper]{opacity:0!important;pointer-events:none!important}
 .bp-job{padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--ui-text-primary,#fff) 5%,transparent);display:flex;flex-direction:column;gap:3px}
 .bp-job[data-off]{opacity:.55}
 .bp-job-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
