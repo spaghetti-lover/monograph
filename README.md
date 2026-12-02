@@ -66,9 +66,15 @@ hermes config set display.skin monograph
 ### Update
 
 ```sh
-git pull
-./install.sh
+./install.sh --update
 ```
+
+It fetches this checkout's upstream, lists the new commits, fast-forwards to
+them and installs again with the options of your last install (`--full`,
+`--local`, `--no-skin`). It only ever fast-forwards a clean checkout: with
+uncommitted changes, or commits of your own, it stops and changes nothing.
+`./install.sh --update --dry-run` only lists what is new. `git pull` followed
+by `./install.sh` with your options does the same by hand.
 
 A file that would not change is left alone; the version it replaced is kept
 in `$HERMES_HOME/monograph-install/previous/`. Options: `--no-skin` (plugin only), `--local` (build with your
@@ -76,6 +82,23 @@ in `$HERMES_HOME/monograph-install/previous/`. Options: `--no-skin` (plugin only
 
 It refuses, and changes nothing, when Node is missing or too old, or when
 `HERMES_HOME` is not a Hermes home (no `config.yaml` and no `hermes-agent`).
+
+### Verify
+
+```sh
+./install.sh --verify
+```
+
+Changes nothing and uses no network. It reports, and exits 1 when one fails:
+
+- **Files**: every installed file is still the file that was installed (each
+  install keeps a copy in `monograph-install/installed/`, and checks every
+  copy it makes against its source).
+- **Source**: the commit the install was made from, and whether the checkout
+  had uncommitted changes at the time.
+- **Hermes**: whether your Hermes is the commit Monograph was last checked
+  with (`selectors.lock.json`), and the doctor's count of hooks that are
+  missing in it.
 
 ### Uninstall
 

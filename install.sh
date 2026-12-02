@@ -10,6 +10,12 @@
 #                              image cards, live titles), and the settings
 #                              (skin on, tool calls hidden)
 #   ./install.sh --uninstall   put back what was there before Monograph
+#   ./install.sh --verify      check the installed files against the install
+#                              record and this Hermes against the one Monograph
+#                              was last checked with; changes nothing, no network
+#   ./install.sh --update      fetch this checkout's upstream, fast-forward to it
+#                              and install again with the options of the last
+#                              install (add --dry-run to only list what is new)
 #   ./install.sh --help
 #
 # Installs into $HERMES_HOME (default ~/.hermes):
@@ -20,6 +26,7 @@
 #               there was none), which --uninstall puts back
 #   installed/  a copy of what was installed last, to tell later edits apart
 #   previous/   the version the last update replaced
+#   record      the options and the commit of the last install
 #
 # Safe to run again: a file that would not change is left alone. Without
 # --full it never edits Hermes' config; it prints the one command that turns
@@ -35,10 +42,14 @@ mode=install
 build=release
 skin=yes
 full=no
+dry=no
 
 for arg in "$@"; do
   case "$arg" in
     --uninstall) mode=uninstall ;;
+    --verify) mode=verify ;;
+    --update) mode=update ;;
+    --dry-run) dry=yes ;;
     --local) build=local ;;
     --no-skin) skin=no ;;
     --full) full=yes ;;
@@ -69,6 +80,128 @@ SKIN_REL=skins/monograph.yaml
 # written into it.
 if [ ! -d "$home" ] || { [ ! -f "$home/config.yaml" ] && [ ! -d "$home/hermes-agent" ]; }; then
   fail "no Hermes home at $home (no config.yaml, no hermes-agent). Install Hermes and start it once, or point HERMES_HOME at your Hermes home. Nothing was changed."
+fi
+
+# The commit of this checkout, and of the Hermes source next to the home (a
+# source install has one). Empty when there is no git or no checkout.
+commit_of() { git -C "$1" rev-parse --short=10 HEAD 2> /dev/null || true; }
+record_get() { [ -f "$state/record" ] && sed -n "s/^$1=//p" "$state/record" | head -1 || true; }
+
+# Monograph leans on hooks in Hermes' own markup, so "compatible" means: the
+# hooks were all found in a given Hermes commit. selectors.lock.json holds the
+# commit that was last checked; say whether this Hermes is that one.
+compat_note() {
+  locked=$(sed -n 's/.*"commit": *"\([0-9a-f]*\)".*/\1/p' "$repo/selectors.lock.json" 2> /dev/null | head -1)
+  hermes_repo=${MG_HERMES_REPO:-$home/hermes-agent}
+  have=$(commit_of "$hermes_repo")
+  if [ -z "$locked" ] || [ -z "$have" ]; then
+    say "Hermes:  could not compare versions (no Hermes source checkout, or no selectors.lock.json)."
+  elif [ "$locked" = "$have" ]; then
+    say "Hermes:  $have, the commit Monograph was last checked with."
+  else
+    say "Hermes:  $have. Monograph was last checked with $locked; the doctor line says what, if anything, is missing in yours."
+  fi
+}
+
+# ── Verify ──────────────────────────────────────────────────────────────────
+if [ "$mode" = verify ]; then
+  if [ ! -d "$state/installed" ]; then
+    say "Not installed: no install record at $state."
+    exit 1
+  fi
+
+  say "Verifying Monograph in $home"
+  bad=0
+  (cd "$state/installed" && find . -type f | sed 's|^\./||' | sort) > "$state/.verify.$$"
+  while IFS= read -r rel; do
+    if [ ! -f "$home/$rel" ]; then
+      say "  MISSING   $home/$rel"
+      bad=$((bad + 1))
+    elif ! cmp -s "$home/$rel" "$state/installed/$rel"; then
+      say "  CHANGED   $home/$rel  (not the file that was installed)"
+      bad=$((bad + 1))
+    fi
+  done < "$state/.verify.$$"
+  total=$(wc -l < "$state/.verify.$$" | tr -d ' ')
+  rm -f "$state/.verify.$$"
+
+  if [ "$bad" = 0 ]; then say "Files:   $total installed, all as installed."; else say "Files:   $bad of $total differ from what was installed. Run ./install.sh again to put them back (a changed file is kept in $state/replaced-<date>/)."; fi
+
+  was=$(record_get commit)
+  now=$(commit_of "$repo")
+  if [ -n "$was" ] && [ -n "$now" ]; then
+    if [ "$was" = "$now" ]; then say "Source:  installed from $was, this checkout's commit."; else say "Source:  installed from $was; this checkout is at $now. Run ./install.sh to install it."; fi
+    [ "$(record_get dirty)" = yes ] && say "         The install was made with uncommitted changes in the checkout."
+  else
+    say "Source:  the install record names no commit (installed by an older install.sh, or not from git)."
+  fi
+
+  compat_note
+  if command -v node > /dev/null 2>&1; then
+    set +e
+    doctor=$(cd "$repo" && node scripts/doctor.mjs 2>&1)
+    code=$?
+    set -e
+    case $code in
+      0 | 1) say "Doctor:  $(printf '%s\n' "$doctor" | head -1)" ;;
+      *) say "Doctor:  skipped. $(printf '%s\n' "$doctor" | head -1 | sed 's/^doctor: //')" ;;
+    esac
+    [ "$code" = 1 ] && bad=$((bad + 1))
+  fi
+
+  [ "$bad" = 0 ] || exit 1
+  exit 0
+fi
+
+# ── Update ──────────────────────────────────────────────────────────────────
+# Only ever a fast-forward of a clean checkout: nothing of yours is merged,
+# stashed or overwritten. The new commits are listed before they are run.
+if [ "$mode" = update ]; then
+  command -v git > /dev/null 2>&1 || fail "--update needs git. Nothing was changed."
+  git -C "$repo" rev-parse --git-dir > /dev/null 2>&1 || fail "--update needs a git checkout; $repo is not one. Download the new version and run ./install.sh. Nothing was changed."
+  [ -z "$(git -C "$repo" status --porcelain 2> /dev/null)" ] || fail "this checkout has uncommitted changes; commit or stash them first. Nothing was changed."
+  upstream=$(git -C "$repo" rev-parse --abbrev-ref '@{u}' 2> /dev/null) || fail "this branch has no upstream to update from (git branch --set-upstream-to=origin/main). Nothing was changed."
+  git -C "$repo" fetch --quiet || fail "could not fetch $upstream. Nothing was changed."
+
+  behind=$(git -C "$repo" rev-list --count 'HEAD..@{u}')
+  ahead=$(git -C "$repo" rev-list --count '@{u}..HEAD')
+  if [ "$behind" = 0 ]; then
+    say "Up to date with $upstream ($(commit_of "$repo"))."
+  else
+    say "$behind new on $upstream:"
+    git -C "$repo" log --format='  %h %s' 'HEAD..@{u}'
+    [ "$ahead" = 0 ] || fail "this checkout also has $ahead commit(s) that $upstream does not, so it cannot fast-forward. Rebase or merge by hand, then run ./install.sh. Nothing was changed."
+  fi
+
+  if [ "$dry" = yes ]; then
+    say "Dry run: nothing was changed."
+    exit 0
+  fi
+
+  # The options of the last install; an install made before the record
+  # existed is read off what it put in place.
+  last=$(record_get build)
+  if [ -z "$last" ]; then
+    if [ -d "$state/installed/desktop-plugins/bloub-bots" ]; then last=full; else last=release; fi
+  fi
+  lastskin=$(record_get skin)
+  if [ -z "$lastskin" ]; then
+    if [ -d "$state/installed" ] && [ ! -f "$state/installed/$SKIN_REL" ]; then lastskin=no; else lastskin=yes; fi
+  fi
+
+  if [ "$behind" = 0 ] && [ "$(record_get commit)" = "$(commit_of "$repo")" ] && [ "$(record_get dirty)" != yes ]; then
+    say "The installed version is this commit. Nothing to do (./install.sh --verify checks the files)."
+    exit 0
+  fi
+
+  [ "$behind" = 0 ] || git -C "$repo" merge --ff-only --quiet '@{u}' || fail "could not fast-forward to $upstream. Nothing was installed."
+
+  set --
+  case "$last" in full) set -- --full ;; local) set -- --local ;; esac
+  [ "$lastskin" = yes ] || set -- "$@" --no-skin
+  say "Installing $(commit_of "$repo") with the options of the last install:${*:+ $*}"
+  # The installer that was just pulled, not the one that is running.
+  exec sh "$repo/install.sh" "$@"
 fi
 
 # ── Uninstall ───────────────────────────────────────────────────────────────
@@ -228,6 +361,8 @@ install_file() {
     # file itself.
     mkdir -p "$(dirname "$dst")"
     cat "$src" > "$dst"
+    # A short write (full disk, a file swapped mid-copy) must not pass for an install.
+    cmp -s "$src" "$dst" || fail "$dst is not the file that was built: the copy failed. Run ./install.sh again."
     say "  $how"
   fi
 
@@ -264,10 +399,21 @@ if [ "$full" = yes ]; then
   fi
 fi
 
+# What was installed, for --verify and --update.
+src_commit=$(commit_of "$repo")
+src_dirty=no
+[ -n "$src_commit" ] && [ -n "$(git -C "$repo" status --porcelain 2> /dev/null)" ] && src_dirty=yes
+printf 'build=%s\nskin=%s\ncommit=%s\ndirty=%s\ndate=%s\n' "$build" "$skin" "$src_commit" "$src_dirty" "$stamp" > "$state/record"
+if [ "$src_dirty" = yes ]; then
+  say ""
+  say "Note: this checkout has uncommitted changes, and they were installed (commit $src_commit plus your edits)."
+fi
+
 # ── Doctor ──────────────────────────────────────────────────────────────────
 # Which hooks the stylesheet leans on are still in this Hermes. Needs Hermes'
 # desktop source (a source install has it); without it the check is skipped.
 say ""
+compat_note
 set +e
 doctor=$(cd "$stage" && node scripts/doctor.mjs 2>&1)
 code=$?
@@ -291,4 +437,5 @@ if [ "$skin" = yes ] && ! grep -Eq '^[[:space:]]*skin:[[:space:]]*["'\'']?monogr
   say "Turn the colours on:   hermes config set display.skin monograph"
 fi
 
+say "Check it later:        $repo/install.sh --verify"
 say "Undo:                  $repo/install.sh --uninstall"
