@@ -1,8 +1,9 @@
 /**
  * bloub-bots — bot mascots become bloub (github.com/jeremy-prt/bloub, MIT) morphing
  * avatars: shape + colour from the bot's picker, idle/working animation ranges.
- * Also: bot-chat name pill, no wordmark on empty bot chats, and a mascot button
- * in the sidebar footer that switches Sessions <-> Bots.
+ * Also: bot-chat name pill, no wordmark on empty bot chats, a mascot button
+ * in the sidebar footer that switches Sessions <-> Bots, pinned bots as large
+ * faces above the roster, and a NEW line above what arrived while you were away.
  */
 import { host, KEYBINDS_AREA, PALETTE_AREA } from '@hermes/plugin-sdk'
 
@@ -255,7 +256,7 @@ function visibleAdd() {
 // unreliable — the Sessions/Bots strip is hidden). Sessions keeps the shell menu.
 function rosterTarget(t) {
   if (!(t instanceof Element)) return null
-  if (t.closest('[data-roster-key], [data-slot="bots-section-heading"], #bb-hero, [role="menu"], input, textarea')) return null
+  if (t.closest('[data-roster-key], [data-slot="bots-section-heading"], #bb-hero, #bb-pins, [role="menu"], input, textarea')) return null
   const v = visibleAdd()
   return v && v.host.contains(t) ? { add: v.add, zone: v.host } : null
 }
@@ -416,20 +417,140 @@ function renderHero() {
   __set(add?.parentElement?.parentElement, 'data-bb-roster-head')
 }
 
+// ---- pinned bots: large faces above the roster ----
+// Hermes' own "Pin to top" (a row's menu) only moves the row up and gives it a
+// small pin. The first four pinned bots are drawn here as faces under the
+// primary bot instead, and their rows are folded away; the rows stay mounted,
+// so a face is a second door to the row (its click, its menu), nothing more.
+// Group chats and a fifth pin keep Hermes' row.
+const MAX_PINS = 4
+// A tab that is not on screen is inert or aria-hidden. An open dialog hides the
+// whole app from assistive tech the same way (and marks it data-aria-hidden):
+// that is not "off screen", and the faces must not fall back to rows under it.
+const OFFSTAGE = '[inert], [aria-hidden="true"]:not([data-aria-hidden])'
+const pins = new Map() // roster key -> { el, av, dot }
+function renderPins() {
+  const hero = document.getElementById('bb-hero')
+  let box = document.getElementById('bb-pins')
+  const rows = !hero ? [] : [...document.querySelectorAll('[data-roster-key]')].filter(r =>
+    !r.hasAttribute('data-bb-hero-src') && !r.closest(OFFSTAGE)
+    && r.querySelector('.codicon-pinned') && r.querySelector('svg[data-bot-face]')).slice(0, MAX_PINS)
+  document.querySelectorAll('[data-bb-tiled]').forEach(r => { if (!rows.includes(r)) r.removeAttribute('data-bb-tiled') })
+  if (!rows.length) {
+    for (const t of pins.values()) t.av.destroy?.()
+    pins.clear(); box?.remove()
+    return
+  }
+  if (!box || box.previousElementSibling !== hero) {
+    for (const t of pins.values()) t.av.destroy?.()
+    pins.clear(); box?.remove()
+    box = document.createElement('div'); box.id = 'bb-pins'
+    hero.after(box)
+  }
+  const keys = rows.map(r => r.getAttribute('data-roster-key'))
+  for (const [key, t] of pins) if (!keys.includes(key)) { t.av.destroy?.(); t.el.remove(); pins.delete(key) }
+  // Faces a reloaded copy of this plugin left behind are not ours.
+  const ours = new Set([...pins.values()].map(t => t.el))
+  for (const el of [...box.children]) if (!ours.has(el)) el.remove()
+  // Hermes lights the row of the focused session's owner, which is not always
+  // the bot that was opened (a routine's chat belongs to the profile that ran
+  // it). The name tag already names the bot on screen; the lit face follows it.
+  const shown = document.getElementById('bb-pill')?.dataset.bot
+  rows.forEach((row, i) => {
+    __set(row, 'data-bb-tiled')
+    const key = keys[i]
+    const rowOf = () => document.querySelector(`[data-roster-key="${globalThis.CSS.escape(key)}"]`)
+    const k = known.get(row.querySelector('svg[data-bot-face]').getAttribute('data-bot-face')) || {}
+    const look = { shape: k.shape || 'circle', color: k.color || '#f2f2f2', mode: row.querySelector('[data-hb-mood="work"], [data-hb-mood="think"]') ? 'work' : 'idle' }
+    let t = pins.get(key)
+    if (!t) {
+      const el = document.createElement('button'); el.type = 'button'; el.className = 'bb-pin'
+      const face = document.createElement('span'); face.className = 'bb-pin-face'
+      const dot = document.createElement('span'); dot.className = 'bb-pin-dot'
+      const name = document.createElement('span'); name.className = 'bb-pin-name'
+      el.append(face, dot, name)
+      el.addEventListener('click', () => rowOf()?.click())
+      el.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); rowOf()?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: e.clientX, clientY: e.clientY })) })
+      t = { el, dot, av: mount(face, { size: 52, ...look, paper: PAPER }) }
+      pins.set(key, t)
+    }
+    if (box.children[i] !== t.el) box.insertBefore(t.el, box.children[i] || null)
+    const label = row.querySelector('.truncate.font-medium')?.textContent?.trim() || key.split('::').pop()
+    const nm = t.el.querySelector('.bb-pin-name'); if (nm.textContent !== label) nm.textContent = label
+    __set(t.el, 'title', row.getAttribute('aria-label') || label)
+    t.el.toggleAttribute('data-active', shown ? key === `local::${shown}` : row.className.includes('row-active'))
+    t.av.set(look)
+    // The row's own status dot (running, waiting for you, finished unread), as the row draws it.
+    const status = row.querySelector('[role="status"]')
+    const sig = status ? `${status.className}|${status.getAttribute('aria-label') || ''}` : ''
+    if (t.dot.dataset.sig !== sig) { t.dot.dataset.sig = sig; t.dot.replaceChildren(...(status ? [status.cloneNode(true)] : [])) }
+  })
+}
+
+// ---- NEW line: what a bot said while you were not looking ----
+// A bot chat fills up from routines, other bots and other devices. Each chat
+// keeps the time of the last reply you have seen (seen = on screen, in a
+// focused window); opening the chat later draws one line above the first turn
+// that came after it. Message ids start with their time, so nothing is read
+// from the gateway. The line is an attribute on Hermes' own turn (CSS draws
+// it): no node is added inside the transcript React owns.
+const SEEN_KEY = 'hermes.plugin.bloub-bots.seen-v1'
+const SEEN_MAX = 60
+const loadSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') || {} } catch { return {} } }
+function saveSeen(key, ts) {
+  const all = loadSeen()
+  if (all[key] === ts) return
+  all[key] = ts
+  const keys = Object.keys(all)
+  if (keys.length > SEEN_MAX) keys.sort((a, b) => all[a] - all[b]).slice(0, keys.length - SEEN_MAX).forEach(k => delete all[k])
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(all)) } catch {}
+}
+const stampOf = el => { const n = parseFloat(el.getAttribute('data-message-id') || ''); return Number.isFinite(n) && n > 1e9 ? n : 0 }
+const freshView = key => ({ key, from: 0, settled: false, away: false })
+let view = freshView(null)
+function renderNewLine() {
+  const pill = document.getElementById('bb-pill')
+  const thread = pill?.parentElement
+  // The session in the main chat: the route. A tile or a side chat has no tag of this kind to key on.
+  const key = thread && !thread.closest('[data-chat-surface]')?.hasAttribute('data-chat-unfocused') ? (/^#\/([\w-]+)/.exec(location.hash) || [])[1] : null
+  if (!key) { view = freshView(null); document.querySelectorAll('[data-bb-new]').forEach(n => n.removeAttribute('data-bb-new')); return }
+  if (view.key !== key) { view = freshView(key); document.querySelectorAll('[data-bb-new]').forEach(n => n.removeAttribute('data-bb-new')) }
+  const replies = [...thread.querySelectorAll('[data-slot="aui_assistant-message-root"][data-message-id]')].map(el => ({ el, ts: stampOf(el) })).filter(m => m.ts)
+  if (!replies.length) return
+  const latest = replies.reduce((a, m) => Math.max(a, m.ts), 0)
+  const looking = !document.hidden && document.hasFocus()
+  const seen = loadSeen()[key]
+  // First look at this chat, and again when the window comes back with replies
+  // that arrived behind it: the line goes above the first of them.
+  // Replies that come in while you watch get no line.
+  if (!looking) view.away = true
+  if ((!view.settled || (looking && view.away && !view.from)) && seen && latest > seen) view.from = replies.filter(m => m.ts > seen).reduce((a, m) => Math.min(a, m.ts), Infinity)
+  view.settled = true
+  if (looking) { view.away = false; saveSeen(key, latest) }
+  const first = view.from ? replies.find(m => m.ts >= view.from)?.el.closest('[data-slot="aui_turn-pair"]') : null
+  document.querySelectorAll('[data-bb-new]').forEach(n => { if (n !== first) n.removeAttribute('data-bb-new') })
+  if (first) __set(first, 'data-bb-new')
+}
+
 // ---- keyboard: move between bots without the mouse ----
 // The roster's rows in the order they are drawn. The primary bot's own row is
 // hidden behind the hero at the top, so it counts as the first one.
 function rosterRows() {
-  return [...document.querySelectorAll('[data-roster-key]')].filter(r =>
-    r.isConnected && !r.closest('[inert], [aria-hidden="true"]') && (r.offsetParent || r.hasAttribute('data-bb-hero-src')))
+  const rows = [...document.querySelectorAll('[data-roster-key]')].filter(r =>
+    r.isConnected && !r.closest(OFFSTAGE) && (r.offsetParent || r.hasAttribute('data-bb-hero-src') || r.hasAttribute('data-bb-tiled')))
+  // As drawn: the primary bot, the pinned faces, then the list.
+  const rank = r => (r.hasAttribute('data-bb-hero-src') ? 0 : r.hasAttribute('data-bb-tiled') ? 1 : 2)
+  return rows.map((r, i) => [r, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([r]) => r)
 }
 function currentRow(rows) {
-  const active = rows.find(r => r.className.includes('row-active'))
-  if (active) return rows.indexOf(active)
+  // The roster's pick first: the lit row is the focused session's owner, which
+  // for a routine's chat is another bot.
   try {
     const key = JSON.parse(localStorage.getItem(BB_SELECTED_KEY) || 'null')
-    return rows.findIndex(r => r.getAttribute('data-roster-key') === key)
-  } catch { return -1 }
+    const at = rows.findIndex(r => r.getAttribute('data-roster-key') === key)
+    if (at >= 0) return at
+  } catch {}
+  return rows.findIndex(r => r.className.includes('row-active'))
 }
 function openRow(row) {
   if (!row) return
@@ -461,11 +582,15 @@ export default {
     pctx = ctx
     window.addEventListener('contextmenu', rosterContextMenu, true)
     window.addEventListener('pointerdown', rosterPress, true)
-    const run = () => { try { scan(); renderMascot(); renderPill(); renderPicker(); renderHero(); placeCollapse() } catch (e) { console.warn('bloub-bots', e) } }
+    const run = () => { try { scan(); renderMascot(); renderPill(); renderPicker(); renderHero(); renderPins(); placeCollapse() } catch (e) { console.warn('bloub-bots', e) } }
     const runT = __throttle(run, 150)
     const mo = new MutationObserver(recs => { if (__relevant(recs)) runT() })
     mo.observe(document.body, { childList: true, subtree: true })
-    const iv = setInterval(() => { if (document.hidden) return; sync(); renderPill(); placeCollapse(); renderHero() }, 1500)
+    const iv = setInterval(() => { if (document.hidden) return; sync(); renderPill(); placeCollapse(); renderHero(); renderPins(); renderNewLine() }, 1500)
+    // Transcript churn is kept out of the observer above (streaming), so the
+    // line has its own, slower look at the thread.
+    const nl = setInterval(() => { try { renderNewLine() } catch (e) { console.warn('bloub-bots', e) } }, 700)
+    window.addEventListener('focus', renderNewLine)
     run()
     if (KEYBINDS_AREA && typeof ctx.register === 'function') {
       const keys = botKeys()
@@ -473,7 +598,10 @@ export default {
       if (PALETTE_AREA) for (const k of keys.slice(0, 2)) ctx.register({ id: `palette-${k.id}`, area: PALETTE_AREA, data: { id: k.id, label: `Bots: ${k.label}`, keywords: ['bot', 'switch', 'roster'], run: k.run } })
     }
     ctx.onDispose(() => {
-      mo.disconnect(); clearInterval(iv)
+      mo.disconnect(); clearInterval(iv); clearInterval(nl); window.removeEventListener('focus', renderNewLine)
+      for (const t of pins.values()) t.av.destroy?.()
+      pins.clear(); document.getElementById('bb-pins')?.remove()
+      document.querySelectorAll('[data-bb-tiled], [data-bb-new]').forEach(n => { n.removeAttribute('data-bb-tiled'); n.removeAttribute('data-bb-new') })
       for (const svg of live) { const r = faces.get(svg); r?.av.destroy(); r?.wrap.remove(); if (r?.target) r.target.style.display = '' }
       live.clear()
       document.getElementById('bb-pill')?.remove(); document.getElementById('bb-mascot')?.remove(); document.getElementById('bb-hero')?.remove()

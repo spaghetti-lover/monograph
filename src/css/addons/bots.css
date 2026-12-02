@@ -12,6 +12,24 @@ svg[data-bloub] { pointer-events: none !important; }
 
 /* ── Roster ── */
 [data-bb-hero-src] { display: none !important; }
+
+/* ── Pinned bots: up to four faces under the primary bot ──
+   Their rows are folded away (still mounted: a face clicks its row). */
+[data-bb-tiled] { display: none !important; }
+#bb-pins { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 0 8px 10px; }
+.bb-pin {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0;
+  padding: 8px 2px 7px; border: 0; border-radius: 10px; background: none; cursor: pointer;
+  color: var(--mg-text-3); font: 500 11px/1.2 var(--mg-font, inherit);
+  transition: background-color var(--mg-dur-1) var(--mg-ease-out), color var(--mg-dur-1) var(--mg-ease-out);
+}
+.bb-pin:hover { background: var(--mg-raised); color: var(--mg-text-2); }
+.bb-pin[data-active] { background: var(--mg-raised-2); color: var(--mg-text); }
+.bb-pin:focus-visible { outline: 1px solid var(--mg-hairline-bold); outline-offset: -1px; }
+.bb-pin-face { display: grid; place-items: center; width: 52px; height: 52px; }
+.bb-pin-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bb-pin-dot { position: absolute; top: 8px; right: calc(50% - 28px); display: grid; place-items: center; }
+.bb-pin-dot:not(:empty) { width: 10px; height: 10px; border-radius: 50%; background: var(--mg-canvas); }
 /* Lead bot: the big mascot over its name, on the sidebar's own surface like
    the bots under it. No tile: hover lifts the face, and the name takes the
    full text colour on hover and while it is the open bot. */
@@ -145,6 +163,14 @@ button[data-bb-anchor] { position: fixed !important; width: 180px !important; he
    starts at the top of the thread (a first, short turn: nothing to scroll) the
    prompt was pushed down onto the first line of the reply. */
 [data-slot="thread"]:has(> #bb-pill) [data-slot="aui_thread-content"] { padding-top: 52px !important; }
+/* ── NEW: the first turn that arrived while the chat was not on screen ──
+   A hairline with its word, above the turn. The turn is Hermes' own node; the
+   plugin only marks it. */
+[data-slot="aui_turn-pair"][data-bb-new]::before {
+  content: "New"; order: -1; display: flex; align-items: center; gap: 10px; margin: 2px 0 6px;
+  color: var(--mg-text-3); font: 500 11px/1 var(--mg-font, inherit); letter-spacing: 0.02em;
+  background: linear-gradient(var(--mg-hairline-bold), var(--mg-hairline-bold)) no-repeat right center / calc(100% - 38px) 1px;
+}
 #bb-pill { position: absolute; top: 12px; left: 16px; z-index: 35;
   display: flex; align-items: center; gap: 8px; padding: 4px 13px 4px 5px; border-radius: 9999px;
   background: var(--mg-raised); border: 1px solid var(--mg-hairline-strong);

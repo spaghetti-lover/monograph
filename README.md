@@ -45,6 +45,20 @@ With the bot plugins installed, the roster works from the keyboard: ⌘⌥↓ an
 roster, and ⌘⌥B shows or hides the bot panel (so does the name tag in a bot's
 chat). All of them can be rebound in Hermes' Keyboard Shortcuts panel (⌘/).
 
+Also with the bot plugins:
+
+- **Pinned bots.** Hermes' own "Pin to top" (right-click a bot) shows the first
+  four pinned bots as large faces under the primary bot; a face opens the bot
+  and has the row's menu. Group chats and a fifth pin stay rows.
+- **New line.** A bot's chat fills up while you are elsewhere (routines, other
+  bots, other devices). Opening it draws a "New" line above the first turn
+  that arrived since you last had that chat on screen in a focused window.
+  Kept per chat in the app's local storage; nothing is sent anywhere.
+- **Computer** in the bot panel: the state of the bot's Screen (Hermes' desktop
+  for a bot, on Linux hosts) and a door to it. On other hosts it says so.
+- Sections ("New section" in the roster's menu) are Hermes' own and work
+  unchanged.
+
 `install.sh` builds a release of the plugin from the sources (in a temporary
 folder; your checkout is not touched), then copies:
 
